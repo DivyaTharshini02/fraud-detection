@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fraud Claim Triage</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 2rem 1rem 3rem;
+      color: #111827;
+      background: #ffffff;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 1.25rem;
+    }
+    h1 { margin: 0; font-size: 1.65rem; line-height: 1.2; }
+    h2 { margin: 0; font-size: 1.15rem; line-height: 1.3; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 1rem; }
+    .threshold-box { display: inline-flex; align-items: center; gap: 0.4rem; margin-left: auto; font-size: 0.85rem; font-weight: 500; }
+    .threshold-box input { width: 90px; }
+    .row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; }
+    label { display: flex; flex-direction: column; font-size: 0.85rem; gap: 0.3rem; font-weight: 500; }
+    input, select {
+      width: 100%;
+      height: 38px;
+      padding: 0 0.65rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      font-size: 0.9rem;
+      background: #fff;
+      color: #111827;
+    }
+    button {
+      height: 38px;
+      padding: 0 1rem;
+      border: 1px solid #1d4ed8;
+      border-radius: 6px;
+      background: #1d4ed8;
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: #f8fafc;
+      color: #0f172a;
+      border-color: #cbd5e1;
+      font-weight: 500;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.3rem 0.7rem;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .auto_approve { background: #dcfce7; color: #166534; }
+    .manual_review { background: #fef3c7; color: #92400e; }
+    .high_priority_siu { background: #fee2e2; color: #991b1b; }
+    .flag-dup { background: #fee2e2; color: #991b1b; }
+    .flag-repeat { background: #fef3c7; color: #92400e; }
+    .flag-new { background: #f1f5f9; color: #334155; }
+    #result { margin-top: 1.25rem; }
+    #error { color: #991b1b; margin-top: 0.75rem; white-space: pre-wrap; font-size: 0.9rem; }
+    .history-section {
+      margin-top: 2rem;
+      padding-top: 1.25rem;
+      border-top: 1px solid #e2e8f0;
+    }
+    .history-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-bottom: 0.75rem;
+    }
+    .history-actions {
+      display: flex;
+      gap: 0.5rem;
+    }
+    .history-wrap {
+      overflow-x: auto;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.6rem 0.75rem;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    th {
+      background: #f8fafc;
+      font-weight: 600;
+      color: #334155;
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    .empty-row { color: #64748b; }
+    @media (max-width: 640px) {
+      .row { grid-template-columns: 1fr; }
+      .threshold-box { margin-left: 0; }
+    }
+    @media print {
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      header, .toolbar, #claim-form, #result, #error, .history-actions {
+        display: none !important;
+      }
+      .history-section {
+        margin-top: 0;
+        padding-top: 0;
+        border-top: none;
+      }
+      body {
+        max-width: none;
+        padding: 0;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Insurance Fraud Triage</h1>
+    <span id="health" class="badge">Checking...</span>
+  </header>
+
+  <div class="toolbar">
+    <button type="button" class="secondary" onclick="applyPreset('baseline')">Baseline Claim</button>
+    <button type="button" class="secondary" onclick="applyPreset('third_party_no_police')">Third Party + No Police Report</button>
+    <label class="threshold-box">
+      Threshold
+      <input id="threshold-input" type="number" step="0.01" min="0.01" max="0.99" value="0.27" />
+    </label>
+  </div>
+
+  <form id="claim-form" class="row">
+    <label>ClaimantName <input name="ClaimantName" type="text" placeholder="Optional claimant name" /></label>
+    <label>PolicyNumber <input name="PolicyNumber" type="number" value="1001" required /></label>
+    <label>RepNumber <input name="RepNumber" type="number" value="7" required /></label>
+    <label>Age <input name="Age" type="number" min="16" max="110" value="35" required /></label>
+    <label>Deductible <input name="Deductible" type="number" min="0" max="5000" value="400" required /></label>
+    <label>DriverRating <input name="DriverRating" type="number" min="1" max="4" value="1" required /></label>
+    <label>Year <input name="Year" type="number" min="1990" max="2026" value="1994" required /></label>
+    <label>Month <input name="Month" value="Dec" required /></label>
+    <label>WeekOfMonth <input name="WeekOfMonth" type="number" min="1" max="5" value="2" required /></label>
+    <label>DayOfWeek <input name="DayOfWeek" value="Wednesday" required /></label>
+    <label>MonthClaimed <input name="MonthClaimed" value="Jan" required /></label>
+    <label>WeekOfMonthClaimed <input name="WeekOfMonthClaimed" type="number" min="1" max="5" value="1" required /></label>
+    <label>DayOfWeekClaimed <input name="DayOfWeekClaimed" value="Monday" required /></label>
+    <label>Sex <select name="Sex"><option>Male</option><option>Female</option></select></label>
+    <label>MaritalStatus <input name="MaritalStatus" value="Married" required /></label>
+    <label>AgeOfPolicyHolder <input name="AgeOfPolicyHolder" value="31 to 35" required /></label>
+    <label>Make <input name="Make" value="Honda" required /></label>
+    <label>VehicleCategory <input name="VehicleCategory" value="Sedan" required /></label>
+    <label>VehiclePrice <input name="VehiclePrice" value="20000 to 29000" required /></label>
+    <label>AgeOfVehicle <input name="AgeOfVehicle" value="3 years" required /></label>
+    <label>NumberOfCars <input name="NumberOfCars" value="1 vehicle" required /></label>
+    <label>PolicyType <input name="PolicyType" value="Sedan - Collision" required /></label>
+    <label>BasePolicy <input name="BasePolicy" value="Collision" required /></label>
+    <label>AccidentArea <select name="AccidentArea"><option>Urban</option><option>Rural</option></select></label>
+    <label>Fault <select name="Fault"><option>Policy Holder</option><option>Third Party</option></select></label>
+    <label>Days_Policy_Accident <input name="Days_Policy_Accident" value="more than 30" required /></label>
+    <label>Days_Policy_Claim <input name="Days_Policy_Claim" value="more than 30" required /></label>
+    <label>PastNumberOfClaims <input name="PastNumberOfClaims" value="none" required /></label>
+    <label>PoliceReportFiled <select name="PoliceReportFiled"><option>No</option><option>Yes</option></select></label>
+    <label>WitnessPresent <select name="WitnessPresent"><option>No</option><option>Yes</option></select></label>
+    <label>AgentType <select name="AgentType"><option>External</option><option>Internal</option></select></label>
+    <label>NumberOfSupplements <input name="NumberOfSupplements" value="none" required /></label>
+    <label>AddressChange_Claim <input name="AddressChange_Claim" value="no change" required /></label>
+    <div style="grid-column: 1 / -1; margin-top: 0.5rem;">
+      <button type="submit">Score Claim</button>
+    </div>
+  </form>
+
+  <section id="result"></section>
+  <div id="error"></div>
+
+  <section class="history-section" aria-label="Recent Scored Claims">
+    <div class="history-header">
+      <h2>Recent Scored Claims</h2>
+      <div class="history-actions">
+        <button type="button" id="download-pdf" class="secondary">Download PDF</button>
+        <button type="button" id="clear-history" class="secondary">Clear History</button>
+      </div>
+    </div>
+    <div class="history-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Claimant</th>
+            <th>Policy #</th>
+            <th>Probability</th>
+            <th>Threshold</th>
+            <th>Risk Tier</th>
+            <th>Review</th>
+            <th>Repeat / Dup</th>
+          </tr>
+        </thead>
+        <tbody id="history-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <script>
+    const API = "";
+    const HISTORY_KEY = "fraud_triage_recent_claims";
+    const VALID_TIERS = new Set(["auto_approve", "manual_review", "high_priority_siu"]);
+    const numFields = new Set([
+      "PolicyNumber", "RepNumber", "Age", "Deductible",
+      "DriverRating", "Year", "WeekOfMonth", "WeekOfMonthClaimed"
+    ]);
+
+    const presets = {
+      baseline: {
+        ClaimantName: "",
+        PolicyNumber: 1001, RepNumber: 7, Age: 35, Deductible: 400, DriverRating: 1,
+        Year: 1994, Month: "Dec", WeekOfMonth: 2, DayOfWeek: "Wednesday",
+        MonthClaimed: "Jan", WeekOfMonthClaimed: 1, DayOfWeekClaimed: "Monday",
+        Sex: "Male", MaritalStatus: "Married", AgeOfPolicyHolder: "31 to 35",
+        Make: "Honda", VehicleCategory: "Sedan", VehiclePrice: "20000 to 29000",
+        AgeOfVehicle: "3 years", NumberOfCars: "1 vehicle", PolicyType: "Sedan - Collision",
+        BasePolicy: "Collision", AccidentArea: "Urban", Fault: "Policy Holder",
+        Days_Policy_Accident: "more than 30", Days_Policy_Claim: "more than 30",
+        PastNumberOfClaims: "none", PoliceReportFiled: "No", WitnessPresent: "No",
+        AgentType: "External", NumberOfSupplements: "none", AddressChange_Claim: "no change"
+      },
+      third_party_no_police: {
+        Fault: "Third Party", PoliceReportFiled: "No", WitnessPresent: "No",
+        Deductible: 700, DriverRating: 4, PastNumberOfClaims: "more than 4",
+        AddressChange_Claim: "2 to 3 years"
+      }
+    };
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function formatRepeatStatus(data) {
+      const details = data.details || {};
+      const repeatCount = Number(data.repeat_claim_count ?? details.repeat_claim_count ?? 0);
+      const isDuplicate = Boolean(data.duplicate_claim ?? details.duplicate_claim ?? false);
+
+      if (isDuplicate) {
+        return {
+          label: `Duplicate (${repeatCount} prior)`,
+          badgeClass: "flag-dup",
+        };
+      }
+      if (repeatCount > 0) {
+        return {
+          label: `Repeat (${repeatCount} prior)`,
+          badgeClass: "flag-repeat",
+        };
+      }
+      return {
+        label: "First seen",
+        badgeClass: "flag-new",
+      };
+    }
+
+    function loadHistory() {
+      try {
+        const raw = sessionStorage.getItem(HISTORY_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function saveHistory(items) {
+      try {
+        sessionStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 25)));
+      } catch {
+        // Ignore storage quota or privacy-mode errors
+      }
+    }
+
+    function renderHistory() {
+      const tbody = document.getElementById("history-body");
+      const items = loadHistory();
+      if (!items.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-row">No claims scored yet in this session.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = items
+        .map((row) => {
+          const tier = VALID_TIERS.has(row.riskTier) ? row.riskTier : "";
+          const flagClass = ["flag-dup", "flag-repeat", "flag-new"].includes(row.repeatClass)
+            ? row.repeatClass
+            : "flag-new";
+          return `
+            <tr>
+              <td>${escapeHtml(row.claimantName ?? "—")}</td>
+              <td>${escapeHtml(row.policyNumber)}</td>
+              <td>${escapeHtml(row.fraudProbability)}</td>
+              <td>${escapeHtml(row.thresholdUsed)}</td>
+              <td><span class="badge ${tier}">${escapeHtml(row.riskTier)}</span></td>
+              <td>${escapeHtml(row.requiresReview)}</td>
+              <td><span class="badge ${flagClass}">${escapeHtml(row.repeatLabel ?? "First seen")}</span></td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+
+    function applyPreset(name) {
+      const form = document.getElementById("claim-form");
+      const merged = { ...presets.baseline, ...(presets[name] || {}) };
+      for (const [key, val] of Object.entries(merged)) {
+        if (form.elements[key]) form.elements[key].value = val;
+      }
+    }
+
+    async function checkHealth() {
+      const el = document.getElementById("health");
+      try {
+        const res = await fetch(`${API}/health`);
+        const data = await res.json();
+        el.textContent = data.model_loaded ? "API Online" : "Model Missing";
+        el.className = "badge " + (data.model_loaded ? "auto_approve" : "high_priority_siu");
+      } catch {
+        el.textContent = "API Offline";
+        el.className = "badge high_priority_siu";
+      }
+    }
+
+    document.getElementById("download-pdf").addEventListener("click", () => {
+      const items = loadHistory();
+      if (!items.length) {
+        alert("No scored claims in history yet.");
+        return;
+      }
+      window.print();
+    });
+
+    document.getElementById("clear-history").addEventListener("click", () => {
+      try {
+        sessionStorage.removeItem(HISTORY_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      renderHistory();
+    });
+
+    document.getElementById("claim-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("error");
+      const outEl = document.getElementById("result");
+      errEl.textContent = "";
+      outEl.innerHTML = "";
+
+      const payload = {};
+      for (const [k, v] of new FormData(e.target).entries()) {
+        if (k === "ClaimantName") {
+          const trimmed = String(v).trim();
+          payload[k] = trimmed ? trimmed : null;
+        } else {
+          payload[k] = numFields.has(k) ? Number(v) : v;
+        }
+      }
+
+      const thresholdVal = document.getElementById("threshold-input").value;
+      const query = thresholdVal ? `?threshold=${encodeURIComponent(thresholdVal)}` : "";
+
+      try {
+        const res = await fetch(`${API}/predict_fraud${query}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          errEl.textContent = `Error ${res.status}: ${JSON.stringify(data.detail ?? data, null, 2)}`;
+          return;
+        }
+
+        const claimantDisplay = payload.ClaimantName || "—";
+        const repeatInfo = formatRepeatStatus(data);
+        const tier = VALID_TIERS.has(data.risk_tier) ? data.risk_tier : "";
+
+        outEl.innerHTML = `
+          <span class="badge ${tier}">${escapeHtml(data.risk_tier)}</span>
+          <span class="badge ${repeatInfo.badgeClass}" style="margin-left: 0.4rem;">${escapeHtml(repeatInfo.label)}</span>
+          <p>Probability: <strong>${escapeHtml(data.fraud_probability)}</strong> (threshold ${escapeHtml(data.threshold_used)}) | Review: <strong>${escapeHtml(data.requires_review)}</strong> | Claimant: <strong>${escapeHtml(claimantDisplay)}</strong></p>
+        `;
+
+        const updatedHistory = [
+          {
+            claimantName: claimantDisplay,
+            policyNumber: payload.PolicyNumber ?? "—",
+            fraudProbability: data.fraud_probability,
+            thresholdUsed: data.threshold_used,
+            riskTier: data.risk_tier,
+            requiresReview: data.requires_review,
+            repeatLabel: repeatInfo.label,
+            repeatClass: repeatInfo.badgeClass,
+          },
+          ...loadHistory(),
+        ];
+        saveHistory(updatedHistory);
+        renderHistory();
+      } catch (err) {
+        errEl.textContent = `Network error: ${err.message}`;
+      }
+    });
+
+    renderHistory();
+    checkHealth();
+  </script>
+</body>
+</html>
